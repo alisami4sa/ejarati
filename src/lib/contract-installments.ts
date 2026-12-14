@@ -1,51 +1,77 @@
 import type { Prisma } from "@prisma/client";
 import {
-  generateInstallmentDates,
-  splitRentInstallments,
+  InstallmentScheduleError,
+  splitInstallmentBalance,
+  type ScheduledInstallment,
 } from "@/lib/installments";
+import { toDateKey } from "@/lib/dates";
 
-type Tx = Prisma.TransactionClient;
+type ExistingInstallment = ScheduledInstallment & { id: string; status: string };
 
-/** Align installment rows with a new start date / rent / count. Keeps paid status. */
+export function planUnpaidInstallments(
+  existing: ExistingInstallment[],
+  schedule: ScheduledInstallment[],
+  endDate: Date,
+) {
+  const paid = existing.filter((row) => row.status === "paid");
+  if (paid.length === 0) return schedule;
+
+  const dates = [...schedule];
+  const unmatched: ExistingInstallment[] = [];
+  const startKey = toDateKey(schedule[0]!.dueDate);
+  const endKey = toDateKey(endDate);
+  for (const row of paid) {
+    const key = toDateKey(row.dueDate);
+    if (key < startKey || key >= endKey) {
+      throw new InstallmentScheduleError("لا يمكن تغيير المدة لتستبعد دفعة مدفوعة");
+    }
+    const index = dates.findIndex((slot) => toDateKey(slot.dueDate) === key);
+    if (index >= 0) dates.splice(index, 1);
+    else unmatched.push(row);
+  }
+  for (const row of unmatched) {
+    const index = dates.findIndex((slot) => slot.dueDate >= row.dueDate);
+    if (dates.length === 0) {
+      throw new InstallmentScheduleError("عدد الدفعات أقل من الدفعات المدفوعة");
+    }
+    dates.splice(index === -1 ? dates.length - 1 : index, 1);
+  }
+
+  const total = schedule.reduce((sum, row) => sum + row.amount, 0);
+  const collected = paid.reduce((sum, row) => sum + row.amount, 0);
+  const balance = total - collected;
+  const scheduledBalance = dates.reduce((sum, row) => sum + row.amount, 0);
+  if (balance === scheduledBalance) return dates;
+  const amounts = splitInstallmentBalance(balance, dates.length);
+  return dates.map((row, i) => ({ ...row, amount: amounts[i]! }));
+}
+
 export async function syncContractInstallments(
-  tx: Tx,
+  tx: Prisma.TransactionClient,
   contractId: string,
-  startDate: Date,
-  rentAmount: number,
-  installmentCount: number,
+  schedule: ScheduledInstallment[],
+  endDate: Date,
 ) {
   const existing = await tx.installment.findMany({
     where: { contractId },
-    orderBy: { dueDate: "asc" },
+    orderBy: [{ dueDate: "asc" }, { id: "asc" }],
   });
-  const dates = generateInstallmentDates(startDate, installmentCount);
-  const amounts = splitRentInstallments(rentAmount, installmentCount);
-
-  for (let i = 0; i < dates.length; i++) {
-    const prev = existing[i];
-    const dueDate = dates[i]!;
-    const amount = amounts[i] ?? 0;
-    if (prev) {
+  const planned = planUnpaidInstallments(existing, schedule, endDate);
+  const pending = existing.filter((row) => row.status !== "paid");
+  for (const [i, row] of planned.entries()) {
+    const old = pending[i];
+    if (old) {
       await tx.installment.update({
-        where: { id: prev.id },
-        data: { dueDate, amount },
+        where: { id: old.id },
+        data: { ...row, status: "pending", paidAt: null },
       });
     } else {
-      await tx.installment.create({
-        data: {
-          contractId,
-          dueDate,
-          amount,
-          status: "pending",
-        },
-      });
+      await tx.installment.create({ data: { ...row, contractId } });
     }
   }
-
-  for (let i = dates.length; i < existing.length; i++) {
-    const extra = existing[i]!;
-    if (extra.status !== "paid") {
-      await tx.installment.delete({ where: { id: extra.id } });
-    }
+  if (pending.length > planned.length) {
+    await tx.installment.deleteMany({
+      where: { id: { in: pending.slice(planned.length).map((row) => row.id) } },
+    });
   }
 }

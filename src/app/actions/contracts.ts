@@ -1,16 +1,14 @@
 "use server";
 
+import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import type { ActionState } from "@/app/actions/buildings";
 import { syncContractInstallments } from "@/lib/contract-installments";
-import { nextContractTerm, parseDateInput } from "@/lib/dates";
+import { nextContractTerm, parseDateInput, startOfDayLocal, toDateKey } from "@/lib/dates";
 import { isEndedContract, isOpenContract } from "@/lib/format";
-import {
-  generateInstallmentDates,
-  splitRentInstallments,
-} from "@/lib/installments";
+import { buildInstallmentSchedule, InstallmentScheduleError } from "@/lib/installments";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
 import {
@@ -38,6 +36,38 @@ const contractSchema = z.object({
       message: "عدد الدفعات غير صالح",
     }),
 });
+
+class ContractActionError extends Error {}
+
+async function lockFlat(tx: Prisma.TransactionClient, flatId: string, ownerId: string) {
+  const rows = await tx.$queryRaw<{ buildingId: string }[]>`
+    SELECT f."buildingId" FROM "Flat" f
+    JOIN "Building" b ON b.id = f."buildingId"
+    WHERE f.id = ${flatId} AND b."ownerId" = ${ownerId}
+    FOR UPDATE OF f
+  `;
+  if (!rows[0]) throw new ContractActionError("الشقة غير موجودة");
+  return { id: flatId, buildingId: rows[0].buildingId };
+}
+
+async function prepareNextContract(tx: Prisma.TransactionClient, flatId: string) {
+  const today = startOfDayLocal(new Date());
+  const open = await tx.contract.findFirst({
+    where: { flatId, status: "active", endDate: { gte: today } },
+    select: { id: true },
+  });
+  if (open) throw new ContractActionError("يوجد عقد ساري على هذه الشقة");
+  await tx.contract.updateMany({
+    where: { flatId, status: "active" },
+    data: { status: "inactive" },
+  });
+}
+
+function refreshContractViews(flat: { id: string; buildingId: string }) {
+  revalidatePath(`/flats/${flat.id}`);
+  revalidatePath(`/buildings/${flat.buildingId}`);
+  revalidatePath("/dashboard");
+}
 
 function parseContractForm(formData: FormData, withFlatId: boolean) {
   return {
@@ -73,11 +103,6 @@ export async function createContractAction(
 
   if (!parsed.success) return { error: firstZodError(parsed.error) };
 
-  const flat = await prisma.flat.findFirst({
-    where: { id: parsed.data.flatId, building: { ownerId: user.id } },
-  });
-  if (!flat) return { error: "الشقة غير موجودة" };
-
   let startDate: Date;
   let endDate: Date;
   try {
@@ -93,60 +118,44 @@ export async function createContractAction(
   }
 
   try {
-    const active = await prisma.contract.findFirst({
-      where: { flatId: flat.id, status: "active" },
-    });
-    if (active) {
-      await prisma.contract.update({
-        where: { id: active.id },
-        data: { status: "inactive" },
-      });
-    }
-
-    const tenant = await prisma.tenant.create({
-      data: {
-        ownerId: user.id,
-        name: parsed.data.tenantName,
-        mobile: parsed.data.tenantMobile,
-        nationalId: parsed.data.tenantNationalId || null,
-      },
-    });
-
-    const dates = generateInstallmentDates(
+    const schedule = buildInstallmentSchedule(
       startDate,
-      parsed.data.installmentCount,
-    );
-    const amounts = splitRentInstallments(
+      endDate,
       parsed.data.rentAmount,
       parsed.data.installmentCount,
     );
-
-    const contract = await prisma.contract.create({
-      data: {
-        flatId: flat.id,
-        tenantId: tenant.id,
-        contractNumber: parsed.data.contractNumber,
-        startDate,
-        endDate,
-        rentAmount: parsed.data.rentAmount,
-        installmentCount: parsed.data.installmentCount,
-        status: "active",
-        installments: {
-          create: dates.map((dueDate, i) => ({
-            dueDate,
-            amount: amounts[i] ?? 0,
-            status: "pending",
-          })),
+    const flat = await prisma.$transaction(async (tx) => {
+      const flat = await lockFlat(tx, parsed.data.flatId, user.id);
+      await prepareNextContract(tx, flat.id);
+      await tx.contract.create({
+        data: {
+          flat: { connect: { id: flat.id } },
+          tenant: {
+            create: {
+              ownerId: user.id,
+              name: parsed.data.tenantName,
+              mobile: parsed.data.tenantMobile,
+              nationalId: parsed.data.tenantNationalId || null,
+            },
+          },
+          contractNumber: parsed.data.contractNumber,
+          startDate,
+          endDate,
+          rentAmount: parsed.data.rentAmount,
+          installmentCount: parsed.data.installmentCount,
+          installments: { createMany: { data: schedule } },
         },
-      },
+      });
+      return flat;
     });
 
-    revalidatePath(`/flats/${flat.id}`);
-    revalidatePath(`/buildings/${flat.buildingId}`);
-    revalidatePath("/dashboard");
-    redirect(`/flats/${flat.id}?contract=${contract.id}`);
+    refreshContractViews(flat);
+    redirect(`/flats/${flat.id}`);
   } catch (error) {
     unstable_rethrow(error);
+    if (error instanceof ContractActionError || error instanceof InstallmentScheduleError) {
+      return { error: error.message };
+    }
     return { error: "تعذر حفظ العقد. حاول مرة أخرى" };
   }
 }
@@ -159,12 +168,9 @@ export async function updateContractAction(
   const user = await requireUser();
   const existing = await prisma.contract.findFirst({
     where: { id: contractId, flat: { building: { ownerId: user.id } } },
-    include: { flat: true, tenant: true },
+    select: { flatId: true },
   });
   if (!existing) return { error: "العقد غير موجود" };
-  if (existing.status !== "active") {
-    return { error: "لا يمكن تعديل عقد منتهٍ" };
-  }
 
   const parsed = contractSchema.safeParse(parseContractForm(formData, false));
   if (!parsed.success) return { error: firstZodError(parsed.error) };
@@ -184,15 +190,33 @@ export async function updateContractAction(
   }
 
   try {
-    await prisma.$transaction(async (tx) => {
-      await tx.tenant.update({
-        where: { id: existing.tenantId },
-        data: {
-          name: parsed.data.tenantName,
-          mobile: parsed.data.tenantMobile,
-          nationalId: parsed.data.tenantNationalId || null,
-        },
+    const flat = await prisma.$transaction(async (tx) => {
+      const flat = await lockFlat(tx, existing.flatId, user.id);
+      const contract = await tx.contract.findUnique({ where: { id: contractId } });
+      if (!contract || !isOpenContract(contract.startDate, contract.endDate, contract.status)) {
+        throw new ContractActionError("لا يمكن تعديل عقد منتهٍ");
+      }
+      if (
+        toDateKey(startDate) !== toDateKey(contract.startDate) ||
+        toDateKey(endDate) !== toDateKey(contract.endDate) ||
+        parsed.data.rentAmount !== contract.rentAmount ||
+        parsed.data.installmentCount !== contract.installmentCount
+      ) {
+        const schedule = buildInstallmentSchedule(startDate, endDate, parsed.data.rentAmount, parsed.data.installmentCount);
+        await syncContractInstallments(tx, contractId, schedule, endDate);
+      }
+
+      const tenantData = {
+        name: parsed.data.tenantName,
+        mobile: parsed.data.tenantMobile,
+        nationalId: parsed.data.tenantNationalId || null,
+      };
+      const sharesTenant = await tx.contract.count({
+        where: { tenantId: contract.tenantId, id: { not: contractId } },
       });
+      if (!sharesTenant) {
+        await tx.tenant.update({ where: { id: contract.tenantId }, data: tenantData });
+      }
 
       await tx.contract.update({
         where: { id: contractId },
@@ -202,82 +226,78 @@ export async function updateContractAction(
           endDate,
           rentAmount: parsed.data.rentAmount,
           installmentCount: parsed.data.installmentCount,
+          ...(sharesTenant ? { tenant: { create: { ownerId: user.id, ...tenantData } } } : {}),
         },
       });
 
-      await syncContractInstallments(
-        tx,
-        contractId,
-        startDate,
-        parsed.data.rentAmount,
-        parsed.data.installmentCount,
-      );
+      return flat;
     });
 
-    revalidatePath(`/flats/${existing.flatId}`);
-    revalidatePath(`/buildings/${existing.flat.buildingId}`);
-    revalidatePath("/dashboard");
+    refreshContractViews(flat);
     redirect(`/flats/${existing.flatId}`);
   } catch (error) {
     unstable_rethrow(error);
+    if (error instanceof ContractActionError || error instanceof InstallmentScheduleError) {
+      return { error: error.message };
+    }
     return { error: "تعذر تعديل العقد. حاول مرة أخرى" };
   }
 }
 
 export async function markInstallmentPaidAction(installmentId: string) {
-  const user = await requireUser();
-  const installment = await prisma.installment.findFirst({
-    where: {
-      id: installmentId,
-      contract: { flat: { building: { ownerId: user.id } } },
-    },
-    include: { contract: { include: { flat: true } } },
-  });
-  if (!installment) throw new Error("الدفعة غير موجودة");
-
-  await prisma.installment.update({
-    where: { id: installmentId },
-    data: { status: "paid", paidAt: new Date() },
-  });
-
-  revalidatePath(`/flats/${installment.contract.flatId}`);
+  await setInstallmentPaid(installmentId, true);
 }
 
 export async function markInstallmentUnpaidAction(installmentId: string) {
+  await setInstallmentPaid(installmentId, false);
+}
+
+async function setInstallmentPaid(installmentId: string, paid: boolean) {
   const user = await requireUser();
   const installment = await prisma.installment.findFirst({
     where: {
       id: installmentId,
       contract: { flat: { building: { ownerId: user.id } } },
     },
-    include: { contract: { include: { flat: true } } },
+    select: { contract: { select: { flatId: true } } },
   });
   if (!installment) throw new Error("الدفعة غير موجودة");
 
-  await prisma.installment.update({
-    where: { id: installmentId },
-    data: { status: "pending", paidAt: null },
+  const flat = await prisma.$transaction(async (tx) => {
+    const flat = await lockFlat(tx, installment.contract.flatId, user.id);
+    const now = new Date();
+    await tx.installment.updateMany({
+      where: {
+        id: installmentId,
+        status: paid ? { not: "paid" } : "paid",
+        contract: { flatId: flat.id, status: "active", endDate: { gte: startOfDayLocal(now) } },
+      },
+      data: { status: paid ? "paid" : "pending", paidAt: paid ? now : null },
+    });
+    return flat;
   });
 
-  revalidatePath(`/flats/${installment.contract.flatId}`);
+  refreshContractViews(flat);
 }
 
 export async function endContractAction(contractId: string) {
   const user = await requireUser();
   const contract = await prisma.contract.findFirst({
     where: { id: contractId, flat: { building: { ownerId: user.id } } },
-    include: { flat: true },
+    select: { flatId: true },
   });
   if (!contract) throw new Error("العقد غير موجود");
 
-  await prisma.contract.update({
-    where: { id: contractId },
-    data: { status: "inactive" },
+  const flat = await prisma.$transaction(async (tx) => {
+    const flat = await lockFlat(tx, contract.flatId, user.id);
+    await tx.contract.updateMany({
+      where: { id: contractId, status: "active" },
+      data: { status: "inactive" },
+    });
+    return flat;
   });
 
-  revalidatePath(`/flats/${contract.flatId}`);
-  revalidatePath(`/buildings/${contract.flat.buildingId}`);
-  revalidatePath("/dashboard");
+  refreshContractViews(flat);
 }
 
 /**
@@ -288,66 +308,44 @@ export async function renewContractAction(contractId: string) {
   const user = await requireUser();
   const previous = await prisma.contract.findFirst({
     where: { id: contractId, flat: { building: { ownerId: user.id } } },
-    include: { flat: true, tenant: true },
+    select: { flatId: true },
   });
   if (!previous) throw new Error("العقد غير موجود");
 
-  if (!isEndedContract(previous.endDate, previous.status)) {
-    throw new Error("لا يمكن التجديد قبل انتهاء العقد الحالي");
-  }
-
-  const siblings = await prisma.contract.findMany({
-    where: { flatId: previous.flatId, status: "active" },
-  });
-  if (
-    siblings.some(
-      (c) =>
-        c.id !== previous.id &&
-        isOpenContract(c.startDate, c.endDate, c.status),
-    )
-  ) {
-    throw new Error("يوجد عقد ساري على هذه الشقة");
-  }
-
-  const term = nextContractTerm(previous.startDate, previous.endDate);
-  const dates = generateInstallmentDates(term.startDate, previous.installmentCount);
-  const amounts = splitRentInstallments(
-    previous.rentAmount,
-    previous.installmentCount,
-  );
-
-  try {
-    await prisma.contract.updateMany({
-      where: { flatId: previous.flatId, status: "active" },
-      data: { status: "inactive" },
+  const flat = await prisma.$transaction(async (tx) => {
+    const flat = await lockFlat(tx, previous.flatId, user.id);
+    const latest = await tx.contract.findFirst({
+      where: { flatId: flat.id },
+      orderBy: [{ endDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      include: { tenant: true },
     });
-
-    const renewed = await prisma.contract.create({
+    if (!latest || latest.id !== contractId || !isEndedContract(latest.endDate, latest.status)) {
+      throw new ContractActionError("لا يمكن التجديد قبل انتهاء العقد الحالي");
+    }
+    const term = nextContractTerm(latest.startDate, latest.endDate);
+    const schedule = buildInstallmentSchedule(term.startDate, term.endDate, latest.rentAmount, latest.installmentCount);
+    await prepareNextContract(tx, flat.id);
+    await tx.contract.create({
       data: {
-        flatId: previous.flatId,
-        tenantId: previous.tenantId,
-        contractNumber: previous.contractNumber,
-        startDate: term.startDate,
-        endDate: term.endDate,
-        rentAmount: previous.rentAmount,
-        installmentCount: previous.installmentCount,
-        status: "active",
-        installments: {
-          create: dates.map((dueDate, i) => ({
-            dueDate,
-            amount: amounts[i] ?? 0,
-            status: "pending",
-          })),
+        flat: { connect: { id: flat.id } },
+        tenant: {
+          create: {
+            ownerId: user.id,
+            name: latest.tenant.name,
+            mobile: latest.tenant.mobile,
+            nationalId: latest.tenant.nationalId,
+          },
         },
+        contractNumber: latest.contractNumber,
+        ...term,
+        rentAmount: latest.rentAmount,
+        installmentCount: latest.installmentCount,
+        installments: { createMany: { data: schedule } },
       },
     });
+    return flat;
+  });
 
-    revalidatePath(`/flats/${previous.flatId}`);
-    revalidatePath(`/buildings/${previous.flat.buildingId}`);
-    revalidatePath("/dashboard");
-    redirect(`/flats/${previous.flatId}?contract=${renewed.id}`);
-  } catch (error) {
-    unstable_rethrow(error);
-    throw error;
-  }
+  refreshContractViews(flat);
+  redirect(`/flats/${flat.id}`);
 }

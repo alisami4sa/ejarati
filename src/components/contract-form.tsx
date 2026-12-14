@@ -134,7 +134,7 @@ export function ContractForm({
           </span>
         </label>
         <label className="field">
-          <span className="field-label">عدد الدفعات</span>
+          <span className="field-label">عدد الدفعات في السنة</span>
           <select
             name="installmentCount"
             defaultValue={String(defaults?.installmentCount ?? 4)}

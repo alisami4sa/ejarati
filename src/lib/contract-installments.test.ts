@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { planUnpaidInstallments, syncContractInstallments } from "@/lib/contract-installments";
+import { nextContractTerm, parseDateInput, toDateKey } from "@/lib/dates";
+import { buildInstallmentSchedule, InstallmentScheduleError } from "@/lib/installments";
+
+const date = parseDateInput;
+const sum = (rows: { amount: number }[]) => rows.reduce((total, row) => total + row.amount, 0);
+
+test("strict calendar inputs reject invalid dates", () => {
+  for (const input of ["2026-02-29", "2026-02-31", "2026-13-01", "2026-10-00"]) {
+    assert.throws(() => date(input));
+  }
+  assert.equal(toDateKey(date("2028-02-29")), "2028-02-29");
+});
+
+test("annual cadence and amount repeat across a multi-year lease", () => {
+  const start = date("2026-01-31");
+  const end = date("2028-01-31");
+  const schedule = buildInstallmentSchedule(start, end, 1001, 4);
+  assert.deepEqual(schedule.map((row) => toDateKey(row.dueDate)), [
+    "2026-01-31", "2026-04-30", "2026-07-31", "2026-10-31",
+    "2027-01-31", "2027-04-30", "2027-07-31", "2027-10-31",
+  ]);
+  assert.equal(sum(schedule), 2002);
+  const term = nextContractTerm(start, end);
+  assert.equal(sum(buildInstallmentSchedule(term.startDate, term.endDate, 1001, 4)), 2002);
+});
+
+test("short terms accrue prorated rent, with no due dates on or after the end", () => {
+  const rows = buildInstallmentSchedule(date("2026-01-01"), date("2026-03-01"), 3650, 12);
+  assert.deepEqual(rows.map((row) => toDateKey(row.dueDate)), ["2026-01-01", "2026-02-01"]);
+  assert.equal(sum(rows), 590);
+  assert.throws(() => buildInstallmentSchedule(date("2026-01-01"), date("2027-01-01"), 2, 4), InstallmentScheduleError);
+});
+
+test("only unpaid rows are rewritten and the paid balance remains intact", async () => {
+  const start = date("2026-01-01");
+  const end = date("2027-01-01");
+  const paid = { id: "paid", status: "paid", dueDate: start, amount: 450 };
+  const pending = { id: "pending", status: "pending", dueDate: date("2026-04-01"), amount: 550 };
+  const schedule = buildInstallmentSchedule(start, end, 1200, 2);
+  const updated: { where: { id: string }; data: { amount: number; dueDate: Date } }[] = [];
+  const tx = { installment: {
+    findMany: async () => [paid, pending],
+    update: async (args: (typeof updated)[number]) => { updated.push(args); },
+  } } as unknown as Parameters<typeof syncContractInstallments>[0];
+  await syncContractInstallments(tx, "contract", schedule, end);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0]?.where.id, "pending");
+  assert.equal(updated[0]?.data.amount, 750);
+  assert.equal(toDateKey(updated[0]!.data.dueDate), "2026-07-01");
+
+  const onePayment = buildInstallmentSchedule(start, end, 1200, 1);
+  assert.throws(() => planUnpaidInstallments([paid, { ...pending, status: "paid" }], onePayment, end), InstallmentScheduleError);
+});

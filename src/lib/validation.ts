@@ -83,6 +83,7 @@ export function moneySchema(label: string, opts?: { min?: number }) {
     z
       .number({ error: `${label} غير صالح` })
       .int({ message: `${label} يجب أن يكون ريالاً صحيحاً` })
+      .max(2_147_483_647, { message: `${label} كبير جداً` })
       .min(min, { message: `${label} لا يمكن أن يكون أقل من ${min}` }),
   );
 }
