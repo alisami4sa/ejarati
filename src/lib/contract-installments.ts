@@ -66,6 +66,7 @@ function planContractYear(schedule: ScheduledInstallment[], paid: ExistingInstal
     }
     dates.splice(index === -1 ? dates.length - 1 : index, 1);
   }
+  if (dates.length === 0) return dates;
 
   const total = schedule.reduce((sum, row) => sum + row.amount, 0);
   const collected = paid.reduce((sum, row) => sum + row.amount, 0);

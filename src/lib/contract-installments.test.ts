@@ -90,3 +90,17 @@ test("rent-only edits credit legacy paid installments dated on or after the unch
     assert.throws(() => planUnpaidInstallments([paid], schedule, end), InstallmentScheduleError);
   }
 });
+
+test("an annual rent increase leaves fully paid years unchanged", () => {
+  const start = date("2026-04-01");
+  const end = date("2028-04-01");
+  const existing = buildInstallmentSchedule(start, end, 1200, 1).map((row, i) => ({
+    ...row,
+    id: String(i),
+    status: i === 0 ? "paid" : "pending",
+  }));
+  const updated = buildInstallmentSchedule(start, end, 1500, 1);
+  assert.deepEqual(planUnpaidInstallments(existing, updated, end), [
+    { dueDate: date("2027-04-01"), amount: 1500 },
+  ]);
+});
