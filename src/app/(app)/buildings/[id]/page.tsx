@@ -8,7 +8,7 @@ import { Stat } from "@/components/stat";
 import { startOfDayLocal } from "@/lib/dates";
 import { formatMoney, isOpenContract } from "@/lib/format";
 import { formatDeedDate } from "@/lib/hijri";
-import { sumPaidThisYear, sumUnpaidThroughYearEnd } from "@/lib/payments";
+import { sumUnpaidThroughYearEnd } from "@/lib/payments";
 import { getBuildingDetail } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 
@@ -24,22 +24,21 @@ export default async function BuildingPage({
 
   const today = startOfDayLocal(new Date());
 
-  let paidYtd = 0;
-  let unpaid = 0;
-  let occupied = 0;
-
-  const flatRows: FlatRow[] = building.flats.map((flat) => {
+  const flatsWithContracts = building.flats.map((flat) => {
     const active =
       flat.contracts.find((c) =>
         isOpenContract(c.startDate, c.endDate, c.status),
       ) ?? null;
 
-    if (active) {
-      occupied += 1;
-      paidYtd += sumPaidThisYear(active.installments);
-      unpaid += sumUnpaidThroughYearEnd(active.installments);
-    }
+    return { flat, active };
+  });
+  const occupied = flatsWithContracts.filter(({ active }) => active).length;
+  const unpaid = flatsWithContracts.reduce(
+    (total, { active }) => total + sumUnpaidThroughYearEnd(active?.installments ?? []),
+    0,
+  );
 
+  const flatRows: FlatRow[] = flatsWithContracts.map(({ flat, active }) => {
     const unpaidInstallments =
       active?.installments.filter((i) => i.status !== "paid") ?? [];
     const nextDue =
@@ -116,7 +115,7 @@ export default async function BuildingPage({
         />
         <Stat
           label="المحصّل هذه السنة"
-          value={`${formatMoney(paidYtd)} ر.س`}
+          value={`${formatMoney(building.paidYtd)} ر.س`}
         />
         <Stat
           label="المتبقي حتى نهاية السنة"

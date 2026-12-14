@@ -30,7 +30,6 @@ export function OtpAuthForm() {
     undefined as OtpActionState | undefined,
   );
 
-  const error = step === "email" ? sendState?.error : verifyState?.error;
   const pending = sendPending || verifyPending;
 
   return (
@@ -57,7 +56,7 @@ export function OtpAuthForm() {
                 placeholder="name@example.com"
               />
             </label>
-            {error && <p className="auth-error">{error}</p>}
+            {sendState?.error && <p className="auth-error">{sendState.error}</p>}
             <button className="btn btn-primary" type="submit" disabled={pending}>
               {pending ? "جارٍ الإرسال..." : "إرسال رمز الدخول"}
             </button>
@@ -80,9 +79,9 @@ export function OtpAuthForm() {
                   autoComplete="one-time-code"
                   placeholder="123456"
                 />
-                <span className="field-hint">صالح لمدة 10 دقائق</span>
+                <span className="field-hint">صالح لمدة 10 دقائق. يمكن إعادة الإرسال بعد دقيقة.</span>
               </label>
-              {error && <p className="auth-error">{error}</p>}
+              {verifyState?.error && <p className="auth-error">{verifyState.error}</p>}
               <button className="btn btn-primary" type="submit" disabled={pending}>
                 {pending ? "جارٍ التحقق..." : "تأكيد الدخول"}
               </button>
@@ -99,6 +98,7 @@ export function OtpAuthForm() {
               </button>
               <form action={sendAction}>
                 <input type="hidden" name="email" value={email} />
+                {sendState?.error && <p className="auth-error">{sendState.error}</p>}
                 <button
                   className="btn btn-secondary"
                   type="submit"

@@ -23,6 +23,22 @@ import { availableFlatNumbers } from "@/lib/flats";
 import { getFlatDetail } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 
+const renewConfirmation = "تجديد العقد بنفس المستأجر والسعر والمدة والدفعات؟ يمكنك تعديل العقد بعد التجديد.";
+
+function displayInstallments(items: {
+  id: string;
+  status: string;
+  amount: number;
+  dueDate: Date;
+  paidAt: Date | null;
+}[]) {
+  return items.map((item) => ({
+    ...item,
+    dueDate: item.dueDate.toISOString(),
+    paidAt: item.paidAt?.toISOString() ?? null,
+  }));
+}
+
 export default async function FlatPage({
   params,
 }: {
@@ -48,6 +64,7 @@ export default async function FlatPage({
           isEndedContract(c.endDate, c.status),
         ) ?? null)
       : null;
+  const history = flat.contracts.filter((contract) => isEndedContract(contract.endDate, contract.status));
 
   const empty = !active;
   const inPeriod =
@@ -80,7 +97,7 @@ export default async function FlatPage({
             <ConfirmActionButton
               action={renewContractAction.bind(null, renewable.id)}
               label="تجديد العقد"
-              confirmMessage="تجديد العقد بنفس المستأجر والسعر والمدة والدفعات؟ أي تعديل لاحق يكون بعقد جديد."
+              confirmMessage={renewConfirmation}
               className="btn btn-primary"
             />
           )}
@@ -143,14 +160,13 @@ export default async function FlatPage({
                 <strong>{formatMoney(renewable.rentAmount)} ر.س</strong>
               </p>
               <p className="field-hint" style={{ marginTop: "0.5rem" }}>
-                التجديد ينسخ نفس المواصفات والمدة والسعر. لأي تعديل استخدم «عقد
-                جديد».
+                التجديد ينسخ نفس المواصفات والمدة والسعر. يمكنك تعديل العقد بعد التجديد.
               </p>
               <div className="stack-actions" style={{ marginTop: "1rem" }}>
                 <ConfirmActionButton
                   action={renewContractAction.bind(null, renewable.id)}
                   label="تجديد العقد"
-                  confirmMessage="تجديد العقد بنفس المستأجر والسعر والمدة والدفعات؟"
+                  confirmMessage={renewConfirmation}
                   className="btn btn-primary"
                 />
                 <Link
@@ -179,11 +195,12 @@ export default async function FlatPage({
                 >
                   تعديل العقد
                 </Link>
-                <form action={endContractAction.bind(null, active!.id)}>
-                  <button type="submit" className="btn btn-danger btn-sm">
-                    إنهاء العقد
-                  </button>
-                </form>
+                <ConfirmActionButton
+                  action={endContractAction.bind(null, active!.id)}
+                  label="إنهاء العقد"
+                  confirmMessage="إنهاء العقد ونقل دفعاته إلى السجل للعرض فقط؟"
+                  className="btn btn-danger btn-sm"
+                />
               </div>
             </div>
             <div className="form-grid" style={{ marginTop: "0.75rem" }}>
@@ -208,7 +225,7 @@ export default async function FlatPage({
                 </div>
               </div>
               <div>
-                <div className="cell-muted">عدد الدفعات</div>
+                <div className="cell-muted">عدد الدفعات في السنة</div>
                 <div className="cell-strong">{active!.installmentCount}</div>
               </div>
             </div>
@@ -219,16 +236,25 @@ export default async function FlatPage({
               <h2 className="section-title">الدفعات</h2>
             </div>
             <InstallmentList
-              items={active!.installments.map((i) => ({
-                id: i.id,
-                dueDate: i.dueDate.toISOString(),
-                amount: i.amount,
-                status: i.status,
-                paidAt: i.paidAt ? i.paidAt.toISOString() : null,
-              }))}
+              items={displayInstallments(active!.installments)}
             />
           </section>
         </>
+      )}
+
+      {history.length > 0 && (
+        <section className="section panel" style={{ padding: "1.25rem" }}>
+          <h2 className="section-title">سجل العقود المنتهية</h2>
+          {history.map((contract) => (
+            <details key={contract.id} style={{ marginTop: "0.75rem" }}>
+              <summary className="cell-strong">
+                {contract.contractNumber} · {contract.tenant.name} ·{" "}
+                {formatDate(contract.startDate)} — {formatDate(contract.endDate)}
+              </summary>
+              <InstallmentList items={displayInstallments(contract.installments)} readOnly />
+            </details>
+          ))}
+        </section>
       )}
 
       <section className="section panel" style={{ padding: "1.25rem" }}>

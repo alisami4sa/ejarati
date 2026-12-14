@@ -29,11 +29,30 @@ DATABASE_URL="postgresql://...pooler...:6543/postgres?pgbouncer=true"
 DIRECT_URL="postgresql://...pooler...:5432/postgres"
 ```
 
+## التشغيل والفحص محلياً
+
+استخدم Node.js 22 أو 24 وقاعدة PostgreSQL محلية مخصصة للتجربة. انسخ
+`.env.example` إلى `.env` واضبط `DATABASE_URL` و`DIRECT_URL` على القاعدة
+المحلية. لا تستخدم قاعدة الإنتاج للاختبار.
+
 ```bash
-npm install
-npx prisma migrate deploy
+npm ci
+npm run db:migrate
 npm run dev
 ```
+
+افتح http://localhost:3002. يلزم إعداد Resend ومفتاح الجلسة لتجربة تسجيل الدخول بالبريد.
+
+```bash
+npm run lint
+npm test
+npm run build
+```
+
+`npm run build` لا يتصل بقاعدة البيانات ولا يطبق الترحيلات.
+لتشغيل اختبار PostgreSQL ضمن `npm test`، اضبط `EJARATI_TEST_DATABASE_URL`
+على عنوان قاعدة الاختبار المحلية بعد تطبيق الترحيلات. الاختبار ينشئ ويحذف
+بيانات تجريبية ولا يرسل رسائل بريد.
 
 ## PWA
 
@@ -56,4 +75,5 @@ CRON_SECRET="long-random-secret"
 
 ## النشر على Vercel
 
-أضف كل متغيرات `.env` ثم Deploy.
+أضف كل متغيرات `.env` في إعدادات المشروع. عند وجود ترحيلات جديدة، طبّقها
+بشكل منفصل بعد الموافقة وقبل نشر الإصدار الذي يعتمد عليها.

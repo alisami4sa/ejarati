@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { startTransition, useActionState, type FormEvent } from "react";
 import {
   createContractAction,
   updateContractAction,
@@ -51,8 +51,15 @@ export function ContractForm({
     defaults?.rentAmount ??
     (defaultRent != null ? Math.round(defaultRent) : undefined);
 
+  function submitWithoutReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const values = new FormData(event.currentTarget);
+    startTransition(() => formAction(values));
+  }
+
   return (
-    <form action={formAction} className="panel" style={{ padding: "1.25rem" }}>
+    <form action={formAction} onSubmit={submitWithoutReset} className="panel" style={{ padding: "1.25rem" }}>
       {mode === "create" && (
         <input type="hidden" name="flatId" value={flatId} />
       )}
@@ -134,7 +141,7 @@ export function ContractForm({
           </span>
         </label>
         <label className="field">
-          <span className="field-label">عدد الدفعات</span>
+          <span className="field-label">عدد الدفعات في السنة</span>
           <select
             name="installmentCount"
             defaultValue={String(defaults?.installmentCount ?? 4)}

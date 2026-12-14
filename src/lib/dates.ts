@@ -1,4 +1,4 @@
-import { addDays, addMonths, addYears, differenceInCalendarDays, format } from "date-fns";
+import { addDays, addYears, differenceInCalendarDays, format } from "date-fns";
 
 /** Parse yyyy-MM-dd as a local calendar date (noon) — avoids UTC day-shift. */
 export function parseDateInput(value: string): Date {
@@ -7,11 +7,19 @@ export function parseDateInput(value: string): Date {
   const y = Number(match[1]);
   const m = Number(match[2]);
   const d = Number(match[3]);
-  return new Date(y, m - 1, d, 12, 0, 0, 0);
+  const date = new Date(0);
+  date.setHours(12, 0, 0, 0);
+  date.setFullYear(y, m - 1, d);
+  if (y < 1 || date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) {
+    throw new Error("تاريخ غير صالح");
+  }
+  return date;
 }
 
 export function startOfDayLocal(date: Date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  return start;
 }
 
 export function endOfYearLocal(date = new Date()) {
@@ -24,26 +32,6 @@ export function startOfYearLocal(date = new Date()) {
 
 export function toDateKey(date: Date) {
   return format(startOfDayLocal(date), "yyyy-MM-dd");
-}
-
-export function generateInstallmentDates(
-  startDate: Date,
-  installmentCount: number,
-): Date[] {
-  if (installmentCount < 1) return [];
-  const intervalMonths = 12 / installmentCount;
-  if (!Number.isFinite(intervalMonths) || intervalMonths <= 0) {
-    throw new Error("عدد الدفعات غير صالح");
-  }
-
-  const base = startOfDayLocal(startDate);
-  base.setHours(12, 0, 0, 0);
-
-  const dates: Date[] = [];
-  for (let i = 0; i < installmentCount; i++) {
-    dates.push(addMonths(base, Math.round(intervalMonths * i)));
-  }
-  return dates;
 }
 
 /** Next term after renewal: same length, starting on the previous end date. */

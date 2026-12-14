@@ -1,22 +1,18 @@
+import type { Prisma } from "@prisma/client";
 import { startOfDayLocal, startOfYearLocal, endOfYearLocal } from "@/lib/dates";
 
 type InstallmentLike = {
   amount: number;
   status: string;
   dueDate: Date;
-  paidAt?: Date | null;
 };
 
-/** Paid this calendar year (by payment date, fallback due date). */
-export function sumPaidThisYear(installments: InstallmentLike[], now = new Date()) {
-  const from = startOfYearLocal(now);
-  const to = endOfYearLocal(now);
-  return installments.reduce((sum, inst) => {
-    if (inst.status !== "paid") return sum;
-    const when = inst.paidAt ? startOfDayLocal(inst.paidAt) : startOfDayLocal(inst.dueDate);
-    if (when >= from && when <= to) return sum + inst.amount;
-    return sum;
-  }, 0);
+export function collectedThisYearFilter(now = new Date()): Prisma.InstallmentWhereInput {
+  const range = { gte: startOfYearLocal(now), lte: endOfYearLocal(now) };
+  return {
+    status: "paid",
+    OR: [{ paidAt: range }, { paidAt: null, dueDate: range }],
+  };
 }
 
 /**

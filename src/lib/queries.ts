@@ -5,7 +5,7 @@ import {
   startOfYearLocal,
 } from "@/lib/dates";
 import { isOpenContract } from "@/lib/format";
-import { sumPaidThisYear, sumUnpaidThroughYearEnd } from "@/lib/payments";
+import { collectedThisYearFilter } from "@/lib/payments";
 import { prisma } from "@/lib/prisma";
 
 /** Lightweight dashboard: building cards + year totals via aggregates. */
@@ -60,15 +60,8 @@ export const getDashboardData = cache(async (ownerId: string) => {
     }),
     prisma.installment.aggregate({
       where: {
-        status: "paid",
-        OR: [
-          { paidAt: { gte: yearFrom, lte: yearTo } },
-          {
-            paidAt: null,
-            dueDate: { gte: yearFrom, lte: yearTo },
-          },
-        ],
-        contract: openContractFilter,
+        ...collectedThisYearFilter(today),
+        contract: { flat: { building: { ownerId } } },
       },
       _sum: { amount: true },
     }),
@@ -128,9 +121,7 @@ export const getDashboardData = cache(async (ownerId: string) => {
 
 export const getBuildingDetail = cache(
   async (buildingId: string, ownerId: string) => {
-    const yearFrom = startOfYearLocal();
-
-    return prisma.building.findFirst({
+    const building = await prisma.building.findFirst({
       where: { id: buildingId, ownerId },
       include: {
         flats: {
@@ -143,18 +134,7 @@ export const getBuildingDetail = cache(
               include: {
                 tenant: true,
                 installments: {
-                  where: {
-                    OR: [
-                      { status: { not: "paid" } },
-                      {
-                        status: "paid",
-                        OR: [
-                          { paidAt: { gte: yearFrom } },
-                          { paidAt: null, dueDate: { gte: yearFrom } },
-                        ],
-                      },
-                    ],
-                  },
+                  where: { status: { not: "paid" } },
                   orderBy: { dueDate: "asc" },
                   select: {
                     id: true,
@@ -170,6 +150,15 @@ export const getBuildingDetail = cache(
         },
       },
     });
+    if (!building) return null;
+    const collected = await prisma.installment.aggregate({
+      where: {
+        ...collectedThisYearFilter(),
+        contract: { flat: { building: { id: buildingId, ownerId } } },
+      },
+      _sum: { amount: true },
+    });
+    return { ...building, paidYtd: collected._sum.amount ?? 0 };
   },
 );
 
@@ -185,8 +174,7 @@ export const getFlatDetail = cache(async (flatId: string, ownerId: string) => {
         },
       },
       contracts: {
-        take: 2,
-        orderBy: { endDate: "desc" },
+        orderBy: [{ endDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
         include: {
           tenant: true,
           installments: {

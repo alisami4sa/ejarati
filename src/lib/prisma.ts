@@ -19,13 +19,9 @@ function createPrisma() {
   // DIRECT_URL stays for migrations only — session mode held slots and
   // caused P2024 pool timeouts against remote Supabase (Tokyo).
   const raw = process.env.DATABASE_URL;
-  if (!raw) {
-    throw new Error("DATABASE_URL is not set");
-  }
-
   // Transaction pooler can multiplex; allow a few parallel queries without
   // the huge default pool that exhausted session mode (P2024).
-  const url = withQueryParams(raw, {
+  const url = raw && withQueryParams(raw, {
     connection_limit: "5",
     pool_timeout: "60",
     connect_timeout: "20",
@@ -34,7 +30,7 @@ function createPrisma() {
 
   return new PrismaClient({
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
-    datasources: { db: { url } },
+    ...(url ? { datasources: { db: { url } } } : {}),
   });
 }
 
