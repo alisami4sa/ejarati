@@ -8,6 +8,7 @@ import { dueCountdown, formatDate, formatDueLabel, formatMoney } from "@/lib/for
 
 export function InstallmentList({
   items,
+  readOnly = false,
 }: {
   items: {
     id: string;
@@ -16,6 +17,7 @@ export function InstallmentList({
     status: string;
     paidAt: string | null;
   }[];
+  readOnly?: boolean;
 }) {
   return (
     <div className="installment-list">
@@ -27,7 +29,10 @@ export function InstallmentList({
           <div key={item.id} className="installment-row">
             <div>
               <div className="cell-strong">{formatDate(item.dueDate)}</div>
-              {!paid && (
+              {paid && item.paidAt && (
+                <div className="cell-muted">دُفعت في {formatDate(item.paidAt)}</div>
+              )}
+              {!paid && !readOnly && (
                 <div
                   className={
                     cd.kind === "overdue"
@@ -45,6 +50,8 @@ export function InstallmentList({
             <div>
               {paid ? (
                 <span className="badge badge-ok">مدفوعة</span>
+              ) : readOnly ? (
+                <span className="badge badge-muted">غير مدفوعة</span>
               ) : cd.kind === "overdue" ? (
                 <span className="badge badge-warn">متأخرة</span>
               ) : (
@@ -52,7 +59,7 @@ export function InstallmentList({
               )}
             </div>
             <div>
-              {paid ? (
+              {readOnly ? null : paid ? (
                 <form action={markInstallmentUnpaidAction.bind(null, item.id)}>
                   <button type="submit" className="btn btn-ghost btn-sm">
                     تراجع

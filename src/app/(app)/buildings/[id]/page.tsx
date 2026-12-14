@@ -8,7 +8,7 @@ import { Stat } from "@/components/stat";
 import { startOfDayLocal } from "@/lib/dates";
 import { formatMoney, isOpenContract } from "@/lib/format";
 import { formatDeedDate } from "@/lib/hijri";
-import { sumPaidThisYear, sumUnpaidThroughYearEnd } from "@/lib/payments";
+import { sumUnpaidThroughYearEnd } from "@/lib/payments";
 import { getBuildingDetail } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 
@@ -33,10 +33,6 @@ export default async function BuildingPage({
     return { flat, active };
   });
   const occupied = flatsWithContracts.filter(({ active }) => active).length;
-  const paidYtd = flatsWithContracts.reduce(
-    (total, { active }) => total + sumPaidThisYear(active?.installments ?? []),
-    0,
-  );
   const unpaid = flatsWithContracts.reduce(
     (total, { active }) => total + sumUnpaidThroughYearEnd(active?.installments ?? []),
     0,
@@ -119,7 +115,7 @@ export default async function BuildingPage({
         />
         <Stat
           label="المحصّل هذه السنة"
-          value={`${formatMoney(paidYtd)} ر.س`}
+          value={`${formatMoney(building.paidYtd)} ر.س`}
         />
         <Stat
           label="المتبقي حتى نهاية السنة"
