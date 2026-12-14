@@ -23,6 +23,8 @@ import { availableFlatNumbers } from "@/lib/flats";
 import { getFlatDetail } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 
+const renewConfirmation = "تجديد العقد بنفس المستأجر والسعر والمدة والدفعات؟ يمكنك تعديل العقد بعد التجديد.";
+
 function displayInstallments(items: {
   id: string;
   status: string;
@@ -95,7 +97,7 @@ export default async function FlatPage({
             <ConfirmActionButton
               action={renewContractAction.bind(null, renewable.id)}
               label="تجديد العقد"
-              confirmMessage="تجديد العقد بنفس المستأجر والسعر والمدة والدفعات؟ أي تعديل لاحق يكون بعقد جديد."
+              confirmMessage={renewConfirmation}
               className="btn btn-primary"
             />
           )}
@@ -158,14 +160,13 @@ export default async function FlatPage({
                 <strong>{formatMoney(renewable.rentAmount)} ر.س</strong>
               </p>
               <p className="field-hint" style={{ marginTop: "0.5rem" }}>
-                التجديد ينسخ نفس المواصفات والمدة والسعر. لأي تعديل استخدم «عقد
-                جديد».
+                التجديد ينسخ نفس المواصفات والمدة والسعر. يمكنك تعديل العقد بعد التجديد.
               </p>
               <div className="stack-actions" style={{ marginTop: "1rem" }}>
                 <ConfirmActionButton
                   action={renewContractAction.bind(null, renewable.id)}
                   label="تجديد العقد"
-                  confirmMessage="تجديد العقد بنفس المستأجر والسعر والمدة والدفعات؟"
+                  confirmMessage={renewConfirmation}
                   className="btn btn-primary"
                 />
                 <Link

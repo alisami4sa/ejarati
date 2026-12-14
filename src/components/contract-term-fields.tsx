@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { addYears, differenceInCalendarYears } from "date-fns";
 import { DatePickerField } from "@/components/date-picker";
 
@@ -45,6 +45,12 @@ export function ContractTermFields({
     inferDurationYears(defaultStartDate, defaultEndDate),
   );
   const [customEnd, setCustomEnd] = useState(defaultEndDate ?? "");
+  const preserveDurationOnReset = useCallback((select: HTMLSelectElement | null) => {
+    if (!select) return;
+    for (const option of select.options) {
+      option.defaultSelected = option.value === duration;
+    }
+  }, [duration]);
 
   const computedEnd = useMemo(() => {
     const start = parseKey(startDate);
@@ -72,6 +78,7 @@ export function ContractTermFields({
       <label className="field">
         <span className="field-label">مدة العقد</span>
         <select
+          ref={preserveDurationOnReset}
           value={duration}
           onChange={(e) => {
             const next = e.target.value as "1" | "2" | "custom";

@@ -306,7 +306,7 @@ export async function endContractAction(contractId: string) {
 
 /**
  * Renew an ended contract with the same tenant, rent, installment count,
- * and duration. For any change, the owner should create a new contract.
+ * and duration.
  */
 export async function renewContractAction(contractId: string) {
   const user = await requireUser();
