@@ -22,8 +22,6 @@ export async function GET(request: Request) {
 
   const result = await runAutomaticRentReminders(10);
 
-  return NextResponse.json({
-    ok: result.errors.length === 0,
-    ...result,
-  });
+  const status = result.skippedNoMail ? 500 : result.failed > 0 ? 502 : 200;
+  return NextResponse.json({ ok: status === 200, ...result }, { status });
 }
