@@ -117,8 +117,8 @@ function arabicDayPhrase(n: number) {
   return `${rtlNum(n)} يوماً`;
 }
 
-export function formatRemainingLabel(endDate: Date) {
-  const r = remainingContract(endDate);
+export function formatRemainingLabel(endDate: Date, now = new Date()) {
+  const r = remainingContract(endDate, now);
   if (r.ended) return "منتهي";
   if (r.months === 0) return arabicDayPhrase(r.days);
   if (r.days === 0) return arabicMonthPhrase(r.months);

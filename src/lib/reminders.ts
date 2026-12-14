@@ -1,3 +1,4 @@
+import { parseDateInput } from "@/lib/dates";
 import {
   formatMoney,
   formatRemainingLabel,
@@ -48,6 +49,7 @@ export async function getRentRemindersDueInDays(
   now = new Date(),
 ): Promise<UpcomingRentReminder[]> {
   const target = riyadhReminderWindow(now, daysAhead);
+  const today = parseDateInput(riyadhDateKey(now));
 
   const installments = await prisma.installment.findMany({
     where: {
@@ -89,7 +91,10 @@ export async function getRentRemindersDueInDays(
     flatNumber: inst.contract.flat.flatNumber,
     tenantName: inst.contract.tenant.name,
     tenantMobile: inst.contract.tenant.mobile,
-    contractRemaining: formatRemainingLabel(inst.contract.endDate),
+    contractRemaining: formatRemainingLabel(
+      parseDateInput(riyadhDateKey(inst.contract.endDate)),
+      today,
+    ),
     contractEndDate: inst.contract.endDate,
     ownerId: inst.contract.flat.building.ownerId,
     ownerEmail: inst.contract.flat.building.owner.email,

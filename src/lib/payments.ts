@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { startOfYearLocal, endOfYearLocal } from "@/lib/dates";
+import { startOfDayLocal, startOfYearLocal, endOfYearLocal } from "@/lib/dates";
 
 type InstallmentLike = {
   amount: number;
