@@ -196,14 +196,18 @@ export async function updateContractAction(
       if (!contract || !isOpenContract(contract.startDate, contract.endDate, contract.status)) {
         throw new ContractActionError("لا يمكن تعديل عقد منتهٍ");
       }
-      if (
+      const termChanged =
         toDateKey(startDate) !== toDateKey(contract.startDate) ||
-        toDateKey(endDate) !== toDateKey(contract.endDate) ||
+        toDateKey(endDate) !== toDateKey(contract.endDate);
+      if (
+        termChanged ||
         parsed.data.rentAmount !== contract.rentAmount ||
         parsed.data.installmentCount !== contract.installmentCount
       ) {
         const schedule = buildInstallmentSchedule(startDate, endDate, parsed.data.rentAmount, parsed.data.installmentCount);
-        await syncContractInstallments(tx, contractId, schedule, endDate);
+        await syncContractInstallments(tx, contractId, schedule, endDate, {
+          allowLegacyLatePayments: !termChanged,
+        });
       }
 
       const tenantData = {

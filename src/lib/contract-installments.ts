@@ -8,11 +8,13 @@ import {
 import { startOfDayLocal, toDateKey } from "@/lib/dates";
 
 type ExistingInstallment = ScheduledInstallment & { id: string; status: string };
+type ReconciliationOptions = { allowLegacyLatePayments?: boolean };
 
 export function planUnpaidInstallments(
   existing: ExistingInstallment[],
   schedule: ScheduledInstallment[],
   endDate: Date,
+  { allowLegacyLatePayments }: ReconciliationOptions = {},
 ) {
   const paid = existing
     .filter((row) => row.status === "paid")
@@ -24,7 +26,7 @@ export function planUnpaidInstallments(
   const endKey = toDateKey(endDate);
   for (const row of paid) {
     const key = toDateKey(row.dueDate);
-    if (key < startKey || key >= endKey) {
+    if (key < startKey || (key >= endKey && !allowLegacyLatePayments)) {
       throw new InstallmentScheduleError("لا يمكن تغيير المدة لتستبعد دفعة مدفوعة");
     }
   }
@@ -42,6 +44,7 @@ export function planUnpaidInstallments(
     while (paidIndex < paid.length && paid[paidIndex]!.dueDate < nextYear) {
       paidIndex += 1;
     }
+    if (slotIndex === schedule.length) paidIndex = paid.length;
     planned.push(...planContractYear(schedule.slice(firstSlot, slotIndex), paid.slice(firstPaid, paidIndex)));
   }
   return planned;
@@ -78,12 +81,13 @@ export async function syncContractInstallments(
   contractId: string,
   schedule: ScheduledInstallment[],
   endDate: Date,
+  options?: ReconciliationOptions,
 ) {
   const existing = await tx.installment.findMany({
     where: { contractId },
     orderBy: [{ dueDate: "asc" }, { id: "asc" }],
   });
-  const planned = planUnpaidInstallments(existing, schedule, endDate);
+  const planned = planUnpaidInstallments(existing, schedule, endDate, options);
   const pending = existing.filter((row) => row.status !== "paid");
   for (const [i, row] of planned.entries()) {
     const old = pending[i];

@@ -72,3 +72,21 @@ test("changing the frequency does not move a paid installment's balance between 
     ["2027-10-01", 600],
   ]);
 });
+
+test("rent-only edits credit legacy paid installments dated on or after the unchanged end", () => {
+  const start = date("2026-01-01");
+  const end = date("2026-04-01");
+  const schedule = buildInstallmentSchedule(start, end, 4800, 12);
+  for (const legacyDate of [end, date("2026-07-01")]) {
+    const paid = { id: "paid", status: "paid", dueDate: legacyDate, amount: 200 };
+    const remaining = planUnpaidInstallments([paid], schedule, end, {
+      allowLegacyLatePayments: true,
+    });
+    assert.deepEqual(remaining.map((row) => [toDateKey(row.dueDate), row.amount]), [
+      ["2026-01-01", 492],
+      ["2026-02-01", 492],
+    ]);
+    assert.equal(sum(remaining) + paid.amount, sum(schedule));
+    assert.throws(() => planUnpaidInstallments([paid], schedule, end), InstallmentScheduleError);
+  }
+});
