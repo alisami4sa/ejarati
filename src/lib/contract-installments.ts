@@ -1,10 +1,11 @@
 import type { Prisma } from "@prisma/client";
+import { addMonths } from "date-fns";
 import {
   InstallmentScheduleError,
   splitInstallmentBalance,
   type ScheduledInstallment,
 } from "@/lib/installments";
-import { toDateKey } from "@/lib/dates";
+import { startOfDayLocal, toDateKey } from "@/lib/dates";
 
 type ExistingInstallment = ScheduledInstallment & { id: string; status: string };
 
@@ -13,18 +14,44 @@ export function planUnpaidInstallments(
   schedule: ScheduledInstallment[],
   endDate: Date,
 ) {
-  const paid = existing.filter((row) => row.status === "paid");
+  const paid = existing
+    .filter((row) => row.status === "paid")
+    .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());
   if (paid.length === 0) return schedule;
 
-  const dates = [...schedule];
-  const unmatched: ExistingInstallment[] = [];
-  const startKey = toDateKey(schedule[0]!.dueDate);
+  const startDate = schedule[0]!.dueDate;
+  const startKey = toDateKey(startDate);
   const endKey = toDateKey(endDate);
   for (const row of paid) {
     const key = toDateKey(row.dueDate);
     if (key < startKey || key >= endKey) {
       throw new InstallmentScheduleError("لا يمكن تغيير المدة لتستبعد دفعة مدفوعة");
     }
+  }
+
+  const planned: ScheduledInstallment[] = [];
+  let slotIndex = 0;
+  let paidIndex = 0;
+  for (let year = 1; slotIndex < schedule.length; year += 1) {
+    const nextYear = startOfDayLocal(addMonths(startDate, year * 12));
+    const firstSlot = slotIndex;
+    const firstPaid = paidIndex;
+    while (slotIndex < schedule.length && schedule[slotIndex]!.dueDate < nextYear) {
+      slotIndex += 1;
+    }
+    while (paidIndex < paid.length && paid[paidIndex]!.dueDate < nextYear) {
+      paidIndex += 1;
+    }
+    planned.push(...planContractYear(schedule.slice(firstSlot, slotIndex), paid.slice(firstPaid, paidIndex)));
+  }
+  return planned;
+}
+
+function planContractYear(schedule: ScheduledInstallment[], paid: ExistingInstallment[]) {
+  const dates = [...schedule];
+  const unmatched: ExistingInstallment[] = [];
+  for (const row of paid) {
+    const key = toDateKey(row.dueDate);
     const index = dates.findIndex((slot) => toDateKey(slot.dueDate) === key);
     if (index >= 0) dates.splice(index, 1);
     else unmatched.push(row);

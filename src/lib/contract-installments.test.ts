@@ -54,3 +54,21 @@ test("only unpaid rows are rewritten and the paid balance remains intact", async
   const onePayment = buildInstallmentSchedule(start, end, 1200, 1);
   assert.throws(() => planUnpaidInstallments([paid, { ...pending, status: "paid" }], onePayment, end), InstallmentScheduleError);
 });
+
+test("changing the frequency does not move a paid installment's balance between contract years", () => {
+  const start = date("2026-04-01");
+  const end = date("2028-04-01");
+  const quarterly = buildInstallmentSchedule(start, end, 1200, 4);
+  const existing = quarterly.map((row, i) => ({
+    ...row,
+    id: String(i),
+    status: i === 0 ? "paid" : "pending",
+  }));
+  const twiceYearly = buildInstallmentSchedule(start, end, 1200, 2);
+  const remaining = planUnpaidInstallments(existing, twiceYearly, end);
+  assert.deepEqual(remaining.map((row) => [toDateKey(row.dueDate), row.amount]), [
+    ["2026-10-01", 900],
+    ["2027-04-01", 600],
+    ["2027-10-01", 600],
+  ]);
+});
