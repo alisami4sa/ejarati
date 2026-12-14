@@ -16,15 +16,14 @@ export function planUnpaidInstallments(
   endDate: Date,
   { allowLegacyLatePayments }: ReconciliationOptions = {},
 ) {
-  const paid = existing
-    .filter((row) => row.status === "paid")
-    .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());
-  if (paid.length === 0) return schedule;
+  if (!existing.some((row) => row.status === "paid")) return schedule;
+  const installments = [...existing].sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());
 
   const startDate = schedule[0]!.dueDate;
   const startKey = toDateKey(startDate);
   const endKey = toDateKey(endDate);
-  for (const row of paid) {
+  for (const row of installments) {
+    if (row.status !== "paid") continue;
     const key = toDateKey(row.dueDate);
     if (key < startKey || (key >= endKey && !allowLegacyLatePayments)) {
       throw new InstallmentScheduleError("لا يمكن تغيير المدة لتستبعد دفعة مدفوعة");
@@ -33,24 +32,33 @@ export function planUnpaidInstallments(
 
   const planned: ScheduledInstallment[] = [];
   let slotIndex = 0;
-  let paidIndex = 0;
+  let installmentIndex = 0;
   for (let year = 1; slotIndex < schedule.length; year += 1) {
     const nextYear = startOfDayLocal(addMonths(startDate, year * 12));
     const firstSlot = slotIndex;
-    const firstPaid = paidIndex;
+    const firstInstallment = installmentIndex;
     while (slotIndex < schedule.length && schedule[slotIndex]!.dueDate < nextYear) {
       slotIndex += 1;
     }
-    while (paidIndex < paid.length && paid[paidIndex]!.dueDate < nextYear) {
-      paidIndex += 1;
+    while (
+      installmentIndex < installments.length &&
+      installments[installmentIndex]!.dueDate < nextYear
+    ) {
+      installmentIndex += 1;
     }
-    if (slotIndex === schedule.length) paidIndex = paid.length;
-    planned.push(...planContractYear(schedule.slice(firstSlot, slotIndex), paid.slice(firstPaid, paidIndex)));
+    if (slotIndex === schedule.length) installmentIndex = installments.length;
+    planned.push(...planContractYear(
+      schedule.slice(firstSlot, slotIndex),
+      installments.slice(firstInstallment, installmentIndex),
+    ));
   }
   return planned;
 }
 
-function planContractYear(schedule: ScheduledInstallment[], paid: ExistingInstallment[]) {
+function planContractYear(schedule: ScheduledInstallment[], existing: ExistingInstallment[]) {
+  const paid = existing.filter((row) => row.status === "paid");
+  if (paid.length === 0) return schedule;
+
   const dates = [...schedule];
   const unmatched: ExistingInstallment[] = [];
   for (const row of paid) {
@@ -66,11 +74,14 @@ function planContractYear(schedule: ScheduledInstallment[], paid: ExistingInstal
     }
     dates.splice(index === -1 ? dates.length - 1 : index, 1);
   }
-  if (dates.length === 0) return dates;
+  if (paid.length === existing.length) return [];
 
   const total = schedule.reduce((sum, row) => sum + row.amount, 0);
   const collected = paid.reduce((sum, row) => sum + row.amount, 0);
   const balance = total - collected;
+  if (dates.length === 0 && balance > 0) {
+    throw new InstallmentScheduleError("عدد الدفعات الجديد لا يترك دفعة للإيجار المتبقي في هذه السنة");
+  }
   const scheduledBalance = dates.reduce((sum, row) => sum + row.amount, 0);
   if (balance === scheduledBalance) return dates;
   const amounts = splitInstallmentBalance(balance, dates.length);

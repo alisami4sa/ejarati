@@ -79,7 +79,8 @@ test("rent-only edits credit legacy paid installments dated on or after the unch
   const schedule = buildInstallmentSchedule(start, end, 4800, 12);
   for (const legacyDate of [end, date("2026-07-01")]) {
     const paid = { id: "paid", status: "paid", dueDate: legacyDate, amount: 200 };
-    const remaining = planUnpaidInstallments([paid], schedule, end, {
+    const pending = { id: "pending", status: "pending", dueDate: start, amount: 200 };
+    const remaining = planUnpaidInstallments([paid, pending], schedule, end, {
       allowLegacyLatePayments: true,
     });
     assert.deepEqual(remaining.map((row) => [toDateKey(row.dueDate), row.amount]), [
@@ -103,4 +104,24 @@ test("an annual rent increase leaves fully paid years unchanged", () => {
   assert.deepEqual(planUnpaidInstallments(existing, updated, end), [
     { dueDate: date("2027-04-01"), amount: 1500 },
   ]);
+});
+
+test("rejects a cadence that leaves no place to bill a partially paid year", async () => {
+  const start = date("2026-04-01");
+  const end = date("2028-04-01");
+  const existing = buildInstallmentSchedule(start, end, 1200, 4).map((row, i) => ({
+    ...row,
+    id: String(i),
+    status: i === 0 ? "paid" : "pending",
+  }));
+  const annual = buildInstallmentSchedule(start, end, 1200, 1);
+  const tx = { installment: {
+    findMany: async () => existing,
+    update: async () => assert.fail("must not rewrite installments"),
+    create: async () => assert.fail("must not create installments"),
+    deleteMany: async () => assert.fail("must not delete unpaid installments"),
+  } } as unknown as Parameters<typeof syncContractInstallments>[0];
+  await assert.rejects(syncContractInstallments(tx, "contract", annual, end), {
+    message: "عدد الدفعات الجديد لا يترك دفعة للإيجار المتبقي في هذه السنة",
+  });
 });
