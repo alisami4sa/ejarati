@@ -24,22 +24,25 @@ export default async function BuildingPage({
 
   const today = startOfDayLocal(new Date());
 
-  let paidYtd = 0;
-  let unpaid = 0;
-  let occupied = 0;
-
-  const flatRows: FlatRow[] = building.flats.map((flat) => {
+  const flatsWithContracts = building.flats.map((flat) => {
     const active =
       flat.contracts.find((c) =>
         isOpenContract(c.startDate, c.endDate, c.status),
       ) ?? null;
 
-    if (active) {
-      occupied += 1;
-      paidYtd += sumPaidThisYear(active.installments);
-      unpaid += sumUnpaidThroughYearEnd(active.installments);
-    }
+    return { flat, active };
+  });
+  const occupied = flatsWithContracts.filter(({ active }) => active).length;
+  const paidYtd = flatsWithContracts.reduce(
+    (total, { active }) => total + sumPaidThisYear(active?.installments ?? []),
+    0,
+  );
+  const unpaid = flatsWithContracts.reduce(
+    (total, { active }) => total + sumUnpaidThroughYearEnd(active?.installments ?? []),
+    0,
+  );
 
+  const flatRows: FlatRow[] = flatsWithContracts.map(({ flat, active }) => {
     const unpaidInstallments =
       active?.installments.filter((i) => i.status !== "paid") ?? [];
     const nextDue =

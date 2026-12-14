@@ -5,7 +5,6 @@ import {
   startOfYearLocal,
 } from "@/lib/dates";
 import { isOpenContract } from "@/lib/format";
-import { sumPaidThisYear, sumUnpaidThroughYearEnd } from "@/lib/payments";
 import { prisma } from "@/lib/prisma";
 
 /** Lightweight dashboard: building cards + year totals via aggregates. */
